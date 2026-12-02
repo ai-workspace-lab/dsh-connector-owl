@@ -2,6 +2,60 @@
 
 Optional standalone **Guance Owl (观测云 Owl)** connector plugin for **DeepSeek Harness (`dsh`)** and **XWorkmate**.
 
+## TL;DR 快速配置
+
+当 **Bot 团队** 卡片显示 `未检测到 owl CLI` 或 `Vault 未配置` 时，按下面 3 步完成配置：
+
+### 1. 本机安装 `owl` CLI（解决 `未检测到 owl CLI`）
+
+先在观测云控制台获取授权地址与**一次性授权码（`OWL_TEMP_CODE`）**，然后执行官方安装（注意 `OWL_REGISTRY_ENDPOINT` 不要带 `/api/v1` 后缀）：
+
+```bash
+export OWL_INSTALL_BASE_URL="https://static.guance.com/owl"
+export OWL_REGISTRY_ENDPOINT="https://<your-owl-registry>"
+export OWL_TEMP_CODE="<one-time-temp-code>"
+
+bash -c "$(curl -fsSL "${OWL_INSTALL_BASE_URL}/install.sh")" -- --yes
+
+# 验证安装并同步工具目录
+owl --version
+owl sync
+```
+
+### 2. 配置 XWorkmate Vault Server 连接器（解决 `Vault 未配置`）
+
+打开 XWorkmate **设置 → 连接器 → Vault Server**（`id: vault-server` / 凭据键 `connectors/vault-server`）：
+
+- `baseUrl`：Vault 服务地址（强制 HTTPS；本地调试可用 `http://127.0.0.1:8200` 或 `http://localhost:8200`）
+- `namespace`：可选（仅 Vault Enterprise / HCP Cloud 需要）
+- 凭据：填入 Vault Token（`api-key` 或 `grant`），或在 `envRef` 中指定环境变量名（默认 `VAULT_TOKEN`）
+
+### 3. 写入 Vault KV v2 密钥
+
+默认读取逻辑路径：`kv/prod/svc.plus/services/sre-agent-loop/integrations/owl/default`  
+对应 KV v2 API：`<baseUrl>/v1/kv/data/prod/svc.plus/services/sre-agent-loop/integrations/owl/default`
+
+```bash
+vault kv put kv/prod/svc.plus/services/sre-agent-loop/integrations/owl/default \
+  OWL_REGISTRY_ENDPOINT="https://<your-owl-registry>" \
+  OWL_TOKEN="<long-term-owl-token>"
+```
+
+支持的字段名（代码按顺序读取以下别名）：
+
+| 字段 | 别名 | 说明 |
+| --- | --- | --- |
+| `OWL_REGISTRY_ENDPOINT` | `owl_registry_endpoint` / `endpoint` / `registry_endpoint` | **必填**，Owl 服务地址（远端强制 HTTPS，不含 `/api/v1`） |
+| `OWL_TOKEN` | `owl_token` / `token` | **必填**，换绑后的长期 `OWL_TOKEN` |
+
+> [!CAUTION]
+> **严禁**将一次性授权码 `OWL_TEMP_CODE`（以及 `temp_code` / `tempcode`）写入 Vault 或本地缓存，插件检测到该字段会直接拒绝读取。
+
+### 4. 可选插件参数与验证
+
+- 可选插件配置项：`owlBinary`（默认 `owl`）、`vaultScope`（默认 `prod`）、`owlWorkspace`（默认 `default`）、`vaultPath`、`timeoutMs`（默认 `30000`）、`reportsDir`（默认 `./owl-reports`）。
+- 验证：刷新 XWorkmate **Bot 团队** 面板状态卡片，或调用 `GET /plugins/connector-owl/status` 与 `POST /plugins/connector-owl/sync`。
+
 ## Features
 
 - **Optional Standalone Package**: Zero hard dependencies on other optional `@ai-workspace-lab/*` plugins; binds `connectors`, `credentials`, `tools`, and `webServer` strictly via `ctx.inject(...)`.
