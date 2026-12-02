@@ -6,6 +6,7 @@ import type {
   OwlCliDetectionResult,
   OwlExecResult,
   OwlMarkdownReport,
+  OwlProfileStatus,
   OwlSyncResult,
   OwlToolSummary,
 } from './types.js'
@@ -402,6 +403,44 @@ export async function detectOwlCli(options: OwlCliRunOptions = {}): Promise<OwlC
     return {
       detected: false,
       binaryPath,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+export async function detectOwlProfile(options: OwlCliRunOptions = {}): Promise<OwlProfileStatus> {
+  const binaryPath = resolveOwlBinaryPath(options.binaryPath)
+  try {
+    const res = await runOwlCommand(['profile', 'list', '-f', 'json'], { ...options, binaryPath })
+    if (res.exitCode !== 0) {
+      return {
+        configured: false,
+        error: res.stderr.trim() || res.stdout.trim() || undefined,
+      }
+    }
+    const parsed = tryParseJson(res.stdout)
+    const profiles =
+      parsed && typeof parsed === 'object' && Array.isArray((parsed as { profiles?: unknown[] }).profiles)
+        ? ((parsed as { profiles: Array<Record<string, unknown>> }).profiles ?? [])
+        : []
+    if (profiles.length === 0) {
+      return { configured: false }
+    }
+    const chosen =
+      profiles.find((p) => p.active === true) ??
+      profiles.find((p) => p.default === true) ??
+      profiles[0]
+    const profileName = typeof chosen?.name === 'string' ? chosen.name.trim() || undefined : undefined
+    const configured = chosen?.configured === true
+    const error = typeof chosen?.error === 'string' ? chosen.error.trim() || undefined : undefined
+    return {
+      configured,
+      ...(profileName ? { profileName } : {}),
+      ...(error ? { error } : {}),
+    }
+  } catch (err) {
+    return {
+      configured: false,
       error: err instanceof Error ? err.message : String(err),
     }
   }

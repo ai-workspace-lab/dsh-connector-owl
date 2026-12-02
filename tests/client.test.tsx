@@ -106,4 +106,22 @@ describe('dsh-connector-owl client UI', () => {
     expect(rendered).toContain('观测云 Owl 连接器')
     expect(rendered).toContain('同步 Owl 目录')
   })
+
+  it('renders cli-profile DPoP credential status cleanly', () => {
+    const html = renderToStaticMarkup(
+      createElement(OwlStatusCard, {
+        initialStatus: {
+          owlCliDetected: true,
+          vaultConfigured: true,
+          vaultPath: 'kv/observability/datakit/hk-commercial',
+          credentialsReady: true,
+          credentialSource: 'cli-profile',
+          endpointHost: 'cn6-owl-api.guance.one',
+          cachedToolsCount: 83,
+        },
+      }),
+    )
+    expect(html).toContain('已就绪 (本机 Owl Profile / DPoP)')
+    expect(html).toContain('cn6-owl-api.guance.one')
+  })
 })

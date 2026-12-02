@@ -308,7 +308,9 @@ export function OwlStatusCard({
       : credsReady
         ? status.credentialSource === 'connector'
           ? '已就绪 (直连凭据)'
-          : '已就绪 (Vault KV v2)'
+          : status.credentialSource === 'cli-profile'
+            ? '已就绪 (本机 Owl Profile / DPoP)'
+            : '已就绪 (Vault KV v2)'
         : '未就绪'
 
   return (
