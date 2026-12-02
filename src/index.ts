@@ -303,6 +303,21 @@ export class OwlConnectorService extends Service implements OwlMcpRuntime, OwlRo
     }
   }
 
+  private async buildCatalogCliOptions() {
+    const cfg = this.getEffectiveConfig()
+    const [vaultConn, resolved] = await Promise.all([
+      resolveVaultConnectorConfig(this.ctx, this.getVaultConfig()),
+      this.resolveOwlCredentials(),
+    ])
+    return {
+      binaryPath: resolveOwlBinaryPath(cfg.owlBinary),
+      endpoint: resolved.credentials?.endpoint ?? resolved.owlEndpoint,
+      token: resolved.credentials?.token,
+      timeoutMs: cfg.timeoutMs,
+      secretsToRedact: [resolved.credentials?.token, vaultConn.token, cfg.vaultToken],
+    }
+  }
+
   private async buildCliOptions() {
     const cfg = this.getEffectiveConfig()
     const vaultConn = await resolveVaultConnectorConfig(this.ctx, this.getVaultConfig())
@@ -463,7 +478,7 @@ export class OwlConnectorService extends Service implements OwlMcpRuntime, OwlRo
   }
 
   async sync(): Promise<OwlSyncResponse> {
-    const opts = await this.buildCliOptions()
+    const opts = await this.buildCatalogCliOptions()
     const result = await syncTools(opts)
     this.cachedTools = [...result.tools]
     this.lastSyncedAt = result.syncedAt
@@ -479,7 +494,7 @@ export class OwlConnectorService extends Service implements OwlMcpRuntime, OwlRo
   }
 
   async listTools(options: { readonly category?: string } = {}) {
-    const opts = await this.buildCliOptions()
+    const opts = await this.buildCatalogCliOptions()
     const res = await listTools({ ...opts, category: options.category })
     if (!options.category && res.tools.length > 0) {
       this.cachedTools = [...res.tools]
@@ -488,7 +503,7 @@ export class OwlConnectorService extends Service implements OwlMcpRuntime, OwlRo
   }
 
   async showTool(toolName: string) {
-    const opts = await this.buildCliOptions()
+    const opts = await this.buildCatalogCliOptions()
     return showTool(toolName, opts)
   }
 

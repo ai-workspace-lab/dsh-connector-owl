@@ -234,21 +234,24 @@ export function OwlStatusCard({
         { method: 'POST', body: '{}' },
         fetchFn,
       )
-      setStatus((prev) => ({
-        owlCliDetected: prev?.owlCliDetected ?? true,
-        owlVersion: prev?.owlVersion,
-        owlBinary: prev?.owlBinary,
-        vaultConfigured: prev?.vaultConfigured ?? true,
-        vaultPath: result.vaultPath || prev?.vaultPath || '',
-        vaultBaseUrl: prev?.vaultBaseUrl,
-        credentialsReady: true,
-        credentialSource: prev?.credentialSource ?? 'vault',
-        directTokenConfigured: prev?.directTokenConfigured,
-        endpointHost: result.endpointHost ?? prev?.endpointHost,
-        owlEndpoint: prev?.owlEndpoint,
-        cachedToolsCount: result.syncedCount ?? result.tools.length,
-        lastSyncedAt: result.syncedAt,
-      }))
+      if (typeof result.syncedCount === 'number' || result.tools.length > 0) {
+        setStatus((prev) => ({
+          owlCliDetected: prev?.owlCliDetected ?? true,
+          owlVersion: prev?.owlVersion,
+          owlBinary: prev?.owlBinary,
+          vaultConfigured: prev?.vaultConfigured ?? true,
+          vaultPath: result.vaultPath || prev?.vaultPath || '',
+          vaultBaseUrl: prev?.vaultBaseUrl,
+          credentialsReady: prev?.credentialsReady ?? false,
+          credentialSource: prev?.credentialSource ?? 'none',
+          directTokenConfigured: prev?.directTokenConfigured,
+          credentialWarning: prev?.credentialWarning,
+          endpointHost: result.endpointHost ?? prev?.endpointHost,
+          owlEndpoint: prev?.owlEndpoint,
+          cachedToolsCount: result.syncedCount ?? result.tools.length,
+          lastSyncedAt: result.syncedAt,
+        }))
+      }
       setSyncNotice(`同步完成：已缓存 ${result.syncedCount} 个只读工具`)
     } catch (error) {
       const msg = error instanceof Error ? error.message : String(error)
@@ -416,7 +419,7 @@ export function OwlStatusCard({
                 type="url"
                 className="owl-input"
                 data-owl-input="owl-endpoint"
-                placeholder="https://cn6-owl-api.guance.com"
+                placeholder="https://cn6-owl-api.guance.one"
                 value={draft.owlEndpoint}
                 onChange={(e) => setDraft((prev) => ({ ...prev, owlEndpoint: e.target.value }))}
               />

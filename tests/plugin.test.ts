@@ -443,6 +443,26 @@ describe('dsh-connector-owl Cordis plugin', () => {
         credentialSource: 'connector',
         endpointHost: 'cn6-owl-api.guance.com',
       })
+
+      // Catalog sync succeeds using local CLI/endpoint even when Vault has no OWL_TOKEN and no direct token is saved
+      const ctxCatalog = new Context()
+      ctxCatalog.plugin(MockWebServer)
+      ctxCatalog.plugin(MockConnectors)
+      ctxCatalog.plugin(MockCredentials)
+      storedCreds.delete('connectors/guance-owl')
+      applyConnectorOwl(
+        ctxCatalog,
+        { owlBinary: mockBin, owlEndpoint: 'https://cn6-owl-api.guance.one' },
+        { fetchFn: fetchMissingOwl },
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const catalogSyncRes = createMockRes()
+      await routes.get('/plugins/connector-owl/sync')!(
+        { method: 'POST', url: '/plugins/connector-owl/sync', headers: { host: '127.0.0.1' } } as IncomingMessage,
+        catalogSyncRes.res,
+      )
+      expect(catalogSyncRes.read().statusCode).toBe(200)
+      expect((catalogSyncRes.read().body as { syncedCount: number }).syncedCount).toBe(3)
     } finally {
       await rm(dshHome, { recursive: true, force: true })
     }

@@ -50,16 +50,24 @@ if (cmd === 'sync') {
 
 if (cmd === 'list') {
   console.log(JSON.stringify({
+    count: 2,
     tools: [
-      { name: 'owl.data.query', category: 'data' },
-      { name: 'owl.logging.list', category: 'logging' },
+      { name: 'owl.data.query', categoryId: 'data', annotations: { readOnlyHint: true } },
+      { name: 'owl.logging.list', categoryId: 'logging', annotations: { readOnlyHint: true } },
     ],
   }));
   process.exit(0);
 }
 
-if (cmd === 'categories') {
-  console.log(JSON.stringify({ categories: ['data', 'logging', 'metric', 'apm'] }));
+if (cmd === 'category' && args[1] === 'list') {
+  console.log(JSON.stringify({
+    categories: [
+      { id: 'data', name: 'data' },
+      { id: 'logging', name: 'logging' },
+      { id: 'metric', name: 'metric' },
+      { id: 'apm', name: 'apm' },
+    ],
+  }));
   process.exit(0);
 }
 
@@ -145,6 +153,22 @@ describe('owl-cli', () => {
 
     const listed = await listTools({ binaryPath: mockBin, endpoint, token })
     expect(listed.tools).toHaveLength(2)
+    expect(listed.tools[0]?.category).toBe('data')
+
+    const textSyncBin = path.join(tmpDir, 'owl-text-sync')
+    await writeFile(
+      textSyncBin,
+      MOCK_OWL_SCRIPT.replace(
+        "  console.log(JSON.stringify({\n    success: true,\n    syncedCount: 2,",
+        "  console.log('Synced 2 categories.');\n  process.exit(0);\n  console.log(JSON.stringify({\n    success: true,\n    syncedCount: 2,",
+      ),
+      'utf8',
+    )
+    await chmod(textSyncBin, 0o755)
+    const textSynced = await syncTools({ binaryPath: textSyncBin, endpoint, token })
+    expect(textSynced.ok).toBe(true)
+    expect(textSynced.syncedCount).toBe(2)
+    expect(textSynced.tools[1]?.category).toBe('logging')
 
     const cats = await listCategories({ binaryPath: mockBin, endpoint, token })
     expect(cats.categories).toEqual(['data', 'logging', 'metric', 'apm'])
