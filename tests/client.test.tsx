@@ -13,7 +13,9 @@ describe('dsh-connector-owl client UI', () => {
           owlCliDetected: true,
           owlVersion: '2.0.0',
           vaultConfigured: true,
-          vaultPath: 'secret/data/xworkmate/prod/connectors/owl/default',
+          vaultPath: 'kv/observability/datakit/hk-commercial',
+          credentialsReady: true,
+          credentialSource: 'vault',
           endpointHost: 'openapi.guance.com',
           cachedToolsCount: 12,
           lastSyncedAt: '2026-12-02T10:00:00.000Z',
@@ -24,30 +26,40 @@ describe('dsh-connector-owl client UI', () => {
     expect(html).toContain('观测云 Owl 连接器')
     expect(html).toContain('@ai-workspace-lab/dsh-connector-owl')
     expect(html).toContain('owl CLI 已就绪 (2.0.0)')
-    expect(html).toContain('Vault 已配置')
-    expect(html).toContain('secret/data/xworkmate/prod/connectors/owl/default')
+    expect(html).toContain('Vault 已连接')
+    expect(html).toContain('已就绪 (Vault KV v2)')
+    expect(html).toContain('kv/observability/datakit/hk-commercial')
     expect(html).toContain('openapi.guance.com')
     expect(html).toContain('>12<')
     expect(html).toContain('刷新')
+    expect(html).toContain('配置')
     expect(html).toContain('同步 Owl 目录')
   })
 
-  it('renders unconfigured / missing CLI state cleanly with zero tokens', () => {
+  it('renders unconfigured / missing CLI state cleanly with zero tokens and exposes config drawer', () => {
     const html = renderToStaticMarkup(
       createElement(OwlStatusCard, {
         initialStatus: {
           owlCliDetected: false,
-          vaultConfigured: false,
-          vaultPath: 'secret/data/xworkmate/prod/connectors/owl/staging',
+          vaultConfigured: true,
+          vaultPath: 'kv/observability/datakit/hk-commercial',
+          credentialsReady: false,
+          credentialSource: 'none',
+          credentialWarning: 'Vault secret at kv/observability/datakit/hk-commercial is missing OWL_TOKEN',
           cachedToolsCount: 0,
         },
+        defaultConfigOpen: true,
       }),
     )
 
     expect(html).toContain('未检测到 owl CLI')
-    expect(html).toContain('Vault 未配置')
-    expect(html).toContain('secret/data/xworkmate/prod/connectors/owl/staging')
+    expect(html).toContain('Vault 已连接')
+    expect(html).toContain('missing OWL_TOKEN')
+    expect(html).toContain('kv/observability/datakit/hk-commercial')
     expect(html).toContain('同步 Owl 目录')
+    expect(html).toContain('data-owl-config-form="true"')
+    expect(html).toContain('保存配置')
+    expect(html).toContain('OWL_TEMP_CODE')
     expect(html).not.toContain('hvs.')
   })
 

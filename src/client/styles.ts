@@ -179,6 +179,85 @@ body[data-ds-dark-theme] .owl-status-card {
   color: var(--owl-ok-fg);
 }
 
+.owl-notice[data-kind='warning'] {
+  background: var(--owl-pill-warn-bg);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  color: var(--owl-pill-warn-fg);
+}
+
+.owl-config-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  background: var(--owl-surface-muted);
+  border: 1px solid var(--owl-border);
+}
+
+.owl-config-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+
+.owl-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.owl-field-full {
+  grid-column: 1 / -1;
+}
+
+.owl-field-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--owl-text-muted);
+}
+
+.owl-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--owl-border);
+  background: var(--owl-bg);
+  color: var(--owl-text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.owl-input:focus {
+  outline: 2px solid var(--owl-accent);
+  outline-offset: -1px;
+}
+
+.owl-token-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.owl-help-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px dashed var(--owl-border);
+  background: var(--owl-bg);
+  font-size: 11.5px;
+  color: var(--owl-text-muted);
+  line-height: 1.5;
+}
+
+.owl-help-box p {
+  margin: 0 0 4px 0;
+}
+
+.owl-help-box p:last-child {
+  margin-bottom: 0;
+}
+
 .owl-actions {
   display: flex;
   align-items: center;

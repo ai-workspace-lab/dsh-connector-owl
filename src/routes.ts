@@ -1,8 +1,15 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { OwlCliError } from './owl-cli.js'
-import type { OwlStatusResponse, OwlSyncResponse } from './types.js'
+import type {
+  OwlConfigUpdateInput,
+  OwlConfigView,
+  OwlStatusResponse,
+  OwlSyncResponse,
+} from './types.js'
 import { OwlVaultError, redactSecret } from './vault-kv.js'
+
+const MAX_CONFIG_BODY_BYTES = 64 * 1024
 
 interface WebRouteLike {
   readonly kind: 'exact'
@@ -18,6 +25,37 @@ interface WebServerLike {
 export interface OwlRouteService {
   getStatus(): Promise<OwlStatusResponse>
   sync(): Promise<OwlSyncResponse>
+  getConfig(): Promise<OwlConfigView>
+  updateConfig(input: OwlConfigUpdateInput): Promise<{
+    readonly ok: true
+    readonly config: OwlConfigView
+    readonly status: OwlStatusResponse
+  }>
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = []
+  let total = 0
+  for await (const chunk of req) {
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk)
+    total += buf.byteLength
+    if (total > MAX_CONFIG_BODY_BYTES) {
+      throw new OwlVaultError('Request body exceeds 64KB limit', 413, 'payload_too_large')
+    }
+    chunks.push(buf)
+  }
+  const raw = Buffer.concat(chunks).toString('utf8').trim()
+  if (!raw) return {}
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new OwlVaultError('Invalid JSON request body', 400, 'invalid_json')
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new OwlVaultError('Request body must be a JSON object', 400, 'invalid_json_object')
+  }
+  return parsed as Record<string, unknown>
 }
 
 function sendJson(res: ServerResponse, statusCode: number, body: unknown): void {
@@ -102,6 +140,28 @@ export function applyOwlConnectorRoutes(
         }
         const synced = await service.sync()
         sendJson(res, 200, synced)
+      }),
+    }),
+  )
+
+  disposers.push(
+    server.register({
+      kind: 'exact',
+      path: '/plugins/connector-owl/config',
+      handler: guard(async (req, res) => {
+        const method = (req.method ?? 'GET').toUpperCase()
+        if (method === 'GET') {
+          const [config, status] = await Promise.all([service.getConfig(), service.getStatus()])
+          sendJson(res, 200, { config, status })
+          return
+        }
+        if (method === 'POST') {
+          const body = await readJsonBody(req)
+          const updated = await service.updateConfig(body as OwlConfigUpdateInput)
+          sendJson(res, 200, updated)
+          return
+        }
+        sendJson(res, 405, { error: 'Method Not Allowed' })
       }),
     }),
   )

@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { mkdir, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import type {
   OwlCliDetectionResult,
@@ -244,11 +245,22 @@ function collectSecrets(options: OwlCliRunOptions): string[] {
   return list
 }
 
+export function resolveOwlBinaryPath(rawBinary?: string): string {
+  const candidate = rawBinary?.trim() || 'owl'
+  if (candidate === '~') {
+    return os.homedir()
+  }
+  if (candidate.startsWith('~/')) {
+    return path.join(os.homedir(), candidate.slice(2))
+  }
+  return candidate
+}
+
 async function runOwlCommand(
   args: readonly string[],
   options: OwlCliRunOptions = {},
 ): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
-  const binaryPath = options.binaryPath?.trim() || 'owl'
+  const binaryPath = resolveOwlBinaryPath(options.binaryPath)
   const timeoutMs = options.timeoutMs ?? 30_000
   const env = buildCleanChildEnv(options)
   const secrets = collectSecrets(options)
@@ -364,7 +376,7 @@ function parseToolsFromOutput(rawOutput: string): OwlToolSummary[] {
 }
 
 export async function detectOwlCli(options: OwlCliRunOptions = {}): Promise<OwlCliDetectionResult> {
-  const binaryPath = options.binaryPath?.trim() || 'owl'
+  const binaryPath = resolveOwlBinaryPath(options.binaryPath)
   try {
     const res = await runOwlCommand(['--version'], { ...options, binaryPath })
     if (res.exitCode !== 0) {
