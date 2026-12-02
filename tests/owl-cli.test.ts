@@ -4,6 +4,7 @@ import path from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   detectOwlCli,
+  detectOwlProfile,
   execReadonly,
   listCategories,
   listDataFiles,
@@ -307,5 +308,48 @@ describe('owl-cli', () => {
     expect(written).toContain('## Evidence Summary')
     expect(written).toContain('## Inferences')
     expect(written).toContain('## Next Steps')
+  })
+
+  it('parses owl profile list -f json configured and error states', async () => {
+    const profileBin = path.join(tmpDir, 'owl-profile-ok')
+    await writeFile(
+      profileBin,
+      `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === 'profile' && args[1] === 'list') {
+  console.log(JSON.stringify({
+    profiles: [
+      { name: 'hk', configured: true, default: true, active: true, error: '' }
+    ]
+  }));
+  process.exit(0);
+}
+process.exit(0);
+`,
+      'utf8',
+    )
+    await chmod(profileBin, 0o755)
+    const ok = await detectOwlProfile({ binaryPath: profileBin })
+    expect(ok).toEqual({ configured: true, profileName: 'hk' })
+
+    const brokenBin = path.join(tmpDir, 'owl-profile-err')
+    await writeFile(
+      brokenBin,
+      `#!/usr/bin/env node
+console.log(JSON.stringify({
+  profiles: [
+    { name: 'default', configured: false, active: true, error: 'profile requires an api-key' }
+  ]
+}));
+`,
+      'utf8',
+    )
+    await chmod(brokenBin, 0o755)
+    const broken = await detectOwlProfile({ binaryPath: brokenBin })
+    expect(broken).toEqual({
+      configured: false,
+      profileName: 'default',
+      error: 'profile requires an api-key',
+    })
   })
 })

@@ -68,7 +68,7 @@ export function redactSecret(
     }
   }
   out = out.replace(
-    /\b(OWL_TOKEN|OWL_TEMP_CODE|X-Vault-Token|VAULT_TOKEN|DATAWAY_TOKEN|OTEL_TOKEN)\s*([=:])\s*([^\s"',;]+)/gi,
+    /\b(OWL_API_KEY|OWL_TOKEN|OWL_TEMP_CODE|X-Vault-Token|VAULT_TOKEN|DATAWAY_TOKEN|OTEL_TOKEN|DF_API_KEY)\s*([=:])\s*([^\s"',;]+)/gi,
     '$1$2***',
   )
   out = out.replace(/\btkn_[A-Za-z0-9]{8,}\b/g, '***')
@@ -447,7 +447,15 @@ export async function readOwlCredentialsFromVault(options: {
 
     assertNoOwlTempCode(secretData, `Vault KV v2 (${conn.vaultPath})`)
 
-    const owlToken = readStringField(secretData, ['OWL_TOKEN', 'owl_token', 'token'])
+    const owlToken = readStringField(secretData, [
+      'OWL_API_KEY',
+      'owl_api_key',
+      'OWL_TOKEN',
+      'owl_token',
+      'token',
+      'DF_API_KEY',
+      'df_api_key',
+    ])
     if (!owlToken) {
       throw new OwlVaultError(
         `Vault secret at ${conn.vaultPath} is missing OWL_TOKEN`,

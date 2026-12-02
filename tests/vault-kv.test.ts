@@ -190,4 +190,26 @@ describe('vault-kv', () => {
       'OWL_TOKEN=***',
     )
   })
+
+  it('supports OWL_API_KEY and df_api_key aliases from Vault KV v2', async () => {
+    const mockFetch = (async () =>
+      new Response(
+        JSON.stringify({
+          data: {
+            data: {
+              df_api_key: 'df-alias-secret-key-001',
+              OWL_REGISTRY_ENDPOINT: 'https://cn6-owl-api.guance.one',
+            },
+          },
+        }),
+        { status: 200 },
+      )) as typeof fetch
+
+    const creds = await readOwlCredentialsFromVault({
+      config: { baseUrl: 'https://vault.example.com', token: 'vault-token-1234' },
+      fetchFn: mockFetch,
+    })
+    expect(creds.token).toBe('df-alias-secret-key-001')
+    expect(creds.endpoint).toBe('https://cn6-owl-api.guance.one')
+  })
 })

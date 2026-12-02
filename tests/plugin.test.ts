@@ -463,6 +463,48 @@ describe('dsh-connector-owl Cordis plugin', () => {
       )
       expect(catalogSyncRes.read().statusCode).toBe(200)
       expect((catalogSyncRes.read().body as { syncedCount: number }).syncedCount).toBe(3)
+
+      // Active local Owl profile/DPoP makes credentialsReady: true & execReadonly work without Vault OWL_TOKEN
+      const dpopBin = path.join(tmpDir, 'owl-dpop')
+      await writeFile(
+        dpopBin,
+        `#!/usr/bin/env node
+const args = process.argv.slice(2);
+if (args[0] === '--version') {
+  console.log('owl version v1.10.0');
+  process.exit(0);
+}
+if (args[0] === 'profile' && args[1] === 'list') {
+  console.log(JSON.stringify({ profiles: [{ name: 'hk-dpop', configured: true, active: true }] }));
+  process.exit(0);
+}
+if (args[0] === 'exec') {
+  console.log(JSON.stringify({ success: true, tool: args[1], namespace: 'L' }));
+  process.exit(0);
+}
+process.exit(0);
+`,
+        'utf8',
+      )
+      await chmod(dpopBin, 0o755)
+      const ctxDpop = new Context()
+      ctxDpop.plugin(MockConnectors)
+      ctxDpop.plugin(MockCredentials)
+      applyConnectorOwl(
+        ctxDpop,
+        { owlBinary: dpopBin, owlEndpoint: 'https://cn6-owl-api.guance.one' },
+        { fetchFn: fetchMissingOwl },
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const dpopStatus = await ctxDpop.connectorOwl.getStatus()
+      expect(dpopStatus).toMatchObject({
+        owlCliDetected: true,
+        credentialsReady: true,
+        credentialSource: 'cli-profile',
+        endpointHost: 'cn6-owl-api.guance.one',
+      })
+      const execOut = await ctxDpop.connectorOwl.execReadonly('owl.data.show_dql_namespace', {})
+      expect(execOut.success).toBe(true)
     } finally {
       await rm(dshHome, { recursive: true, force: true })
     }

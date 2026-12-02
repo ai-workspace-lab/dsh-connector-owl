@@ -51,7 +51,13 @@ export interface OwlConfigUpdateInput {
   readonly reportsDir?: string
 }
 
-export type OwlCredentialSource = 'connector' | 'vault' | 'none'
+export type OwlCredentialSource = 'connector' | 'vault' | 'cli-profile' | 'none'
+
+export interface OwlProfileStatus {
+  readonly configured: boolean
+  readonly profileName?: string
+  readonly error?: string
+}
 
 export interface OwlVaultConfig {
   readonly baseUrl?: string

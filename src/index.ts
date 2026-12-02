@@ -9,6 +9,7 @@ import {
 import { callOwlMcpTool, OWL_MCP_TOOLS, type OwlMcpRuntime } from './mcp-server.js'
 import {
   detectOwlCli,
+  detectOwlProfile,
   execReadonly,
   listDataFiles,
   listTools,
@@ -44,6 +45,7 @@ import {
   readOwlCredentialsFromVault,
   redactSecret,
   resolveVaultConnectorConfig,
+  validateOwlEndpointUrl,
   VAULT_CONNECTOR_ID,
 } from './vault-kv.js'
 
@@ -264,6 +266,7 @@ export class OwlConnectorService extends Service implements OwlMcpRuntime, OwlRo
     }
 
     const vaultConn = await resolveVaultConnectorConfig(this.ctx, this.getVaultConfig())
+    let vaultWarning: string | undefined
     if (vaultConn.configured) {
       try {
         const creds = await readOwlCredentialsFromVault({
@@ -283,23 +286,41 @@ export class OwlConnectorService extends Service implements OwlMcpRuntime, OwlRo
         if (opts.throwOnVaultError) {
           throw err
         }
-        return {
-          source: 'none',
-          directTokenConfigured: direct.tokenConfigured,
-          owlEndpoint: direct.owlEndpoint ?? cfg.owlEndpoint,
-          warning: redactSecret(
-            err instanceof Error ? err.message : String(err),
-            [vaultConn.token, cfg.vaultToken],
-          ),
+        vaultWarning = redactSecret(
+          err instanceof Error ? err.message : String(err),
+          [vaultConn.token, cfg.vaultToken],
+        )
+      }
+    }
+
+    const cliProfile = await detectOwlProfile({
+      binaryPath: resolveOwlBinaryPath(cfg.owlBinary),
+      timeoutMs: cfg.timeoutMs,
+    })
+    const effectiveEndpoint = direct.owlEndpoint ?? cfg.owlEndpoint?.trim()
+    if (cliProfile.configured) {
+      let host: string | undefined
+      if (effectiveEndpoint) {
+        try {
+          host = validateOwlEndpointUrl(effectiveEndpoint).host
+          this.lastEndpointHost = host
+        } catch {
+          // Endpoint optional when local profile owns config.yaml
         }
+      }
+      return {
+        source: 'cli-profile',
+        directTokenConfigured: direct.tokenConfigured,
+        owlEndpoint: effectiveEndpoint,
+        ...(host ? { credentials: { token: '', endpoint: effectiveEndpoint!, endpointHost: host, vaultPath } } : {}),
       }
     }
 
     return {
       source: 'none',
       directTokenConfigured: direct.tokenConfigured,
-      owlEndpoint: direct.owlEndpoint ?? cfg.owlEndpoint,
-      warning: direct.warning ?? vaultConn.warning,
+      owlEndpoint: effectiveEndpoint,
+      warning: direct.warning ?? vaultWarning ?? vaultConn.warning ?? cliProfile.error,
     }
   }
 
@@ -312,7 +333,7 @@ export class OwlConnectorService extends Service implements OwlMcpRuntime, OwlRo
     return {
       binaryPath: resolveOwlBinaryPath(cfg.owlBinary),
       endpoint: resolved.credentials?.endpoint ?? resolved.owlEndpoint,
-      token: resolved.credentials?.token,
+      token: resolved.credentials?.token || undefined,
       timeoutMs: cfg.timeoutMs,
       secretsToRedact: [resolved.credentials?.token, vaultConn.token, cfg.vaultToken],
     }
@@ -329,12 +350,37 @@ export class OwlConnectorService extends Service implements OwlMcpRuntime, OwlRo
 
     let creds = direct.credentials
     if (!creds && vaultConn.configured) {
-      creds = await readOwlCredentialsFromVault({
-        ctx: this.ctx,
-        config: this.getVaultConfig(),
-        fetchFn: this.fetchFn,
+      try {
+        creds = await readOwlCredentialsFromVault({
+          ctx: this.ctx,
+          config: this.getVaultConfig(),
+          fetchFn: this.fetchFn,
+          timeoutMs: cfg.timeoutMs,
+        })
+      } catch (err) {
+        const cliProfile = await detectOwlProfile({
+          binaryPath: resolveOwlBinaryPath(cfg.owlBinary),
+          timeoutMs: cfg.timeoutMs,
+        })
+        if (!cliProfile.configured) {
+          throw err
+        }
+      }
+    } else if (!creds) {
+      const cliProfile = await detectOwlProfile({
+        binaryPath: resolveOwlBinaryPath(cfg.owlBinary),
         timeoutMs: cfg.timeoutMs,
       })
+      if (cliProfile.configured && cfg.owlEndpoint?.trim()) {
+        const validated = validateOwlEndpointUrl(cfg.owlEndpoint)
+        this.lastEndpointHost = validated.host
+        return {
+          binaryPath: resolveOwlBinaryPath(cfg.owlBinary),
+          endpoint: validated.endpoint,
+          timeoutMs: cfg.timeoutMs,
+          secretsToRedact: [vaultConn.token, cfg.vaultToken],
+        }
+      }
     }
     if (creds) {
       this.lastEndpointHost = creds.endpointHost
@@ -342,7 +388,7 @@ export class OwlConnectorService extends Service implements OwlMcpRuntime, OwlRo
 
     return {
       binaryPath: resolveOwlBinaryPath(cfg.owlBinary),
-      endpoint: creds?.endpoint,
+      endpoint: creds?.endpoint ?? (cfg.owlEndpoint?.trim() || undefined),
       token: creds?.token,
       timeoutMs: cfg.timeoutMs,
       secretsToRedact: [creds?.token, vaultConn.token, cfg.vaultToken],
@@ -464,7 +510,7 @@ export class OwlConnectorService extends Service implements OwlMcpRuntime, OwlRo
       vaultConfigured: vaultConn.configured,
       vaultPath: vaultConn.vaultPath,
       vaultBaseUrl: vaultConn.baseUrl,
-      credentialsReady: Boolean(resolved.credentials),
+      credentialsReady: resolved.source !== 'none',
       credentialSource: resolved.source,
       directTokenConfigured: resolved.directTokenConfigured,
       credentialWarning: resolved.warning,
