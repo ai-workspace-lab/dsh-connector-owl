@@ -179,8 +179,6 @@ describe('dsh-connector-owl Cordis plugin', () => {
       ctx,
       {
         owlBinary: mockBin,
-        vaultScope: 'prod',
-        owlWorkspace: 'default',
       },
       { fetchFn: mockFetch },
     )
@@ -219,7 +217,7 @@ describe('dsh-connector-owl Cordis plugin', () => {
     expect(statusOut.body).toMatchObject({
       owlCliDetected: true,
       vaultConfigured: true,
-      vaultPath: 'kv/prod/svc.plus/services/sre-agent-loop/integrations/owl/default',
+      vaultPath: 'kv/observability/datakit/hk-commercial',
       endpointHost: 'owl.guance.svc.plus',
       cachedToolsCount: 0,
     })

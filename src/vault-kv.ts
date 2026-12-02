@@ -45,8 +45,9 @@ interface CredentialsServiceLike {
 
 export const VAULT_CONNECTOR_ID = 'vault-server'
 export const VAULT_CREDENTIAL_KEY = 'connectors/vault-server'
-export const DEFAULT_VAULT_SCOPE = 'prod'
-export const DEFAULT_OWL_WORKSPACE = 'default'
+export const DEFAULT_VAULT_SCOPE = ''
+export const DEFAULT_OWL_WORKSPACE = 'hk-commercial'
+export const OWL_VAULT_SUBPATH = 'observability/datakit'
 const ENV_REF_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
 const SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/
 
@@ -65,9 +66,10 @@ export function redactSecret(
     }
   }
   out = out.replace(
-    /\b(OWL_TOKEN|OWL_TEMP_CODE|X-Vault-Token|VAULT_TOKEN)\s*([=:])\s*([^\s"',;]+)/gi,
+    /\b(OWL_TOKEN|OWL_TEMP_CODE|X-Vault-Token|VAULT_TOKEN|DATAWAY_TOKEN|OTEL_TOKEN)\s*([=:])\s*([^\s"',;]+)/gi,
     '$1$2***',
   )
+  out = out.replace(/\btkn_[A-Za-z0-9]{8,}\b/g, '***')
   return out
 }
 
@@ -165,15 +167,18 @@ function sanitizePathSegment(value: string, label: string): string {
 
 /**
  * Builds the canonical Vault KV v2 logical path:
- * kv/<scope>/svc.plus/services/sre-agent-loop/integrations/owl/<workspace>
+ * kv/observability/datakit/<workspace> (or kv/<scope>/observability/datakit/<workspace> when scope is non-empty)
  */
 export function buildOwlVaultLogicalPath(options: {
   readonly scope?: string
   readonly workspace?: string
 } = {}): string {
-  const scope = sanitizePathSegment(options.scope || DEFAULT_VAULT_SCOPE, 'vault scope')
+  const rawScope = options.scope !== undefined ? options.scope.trim() : DEFAULT_VAULT_SCOPE
+  const scope = rawScope ? sanitizePathSegment(rawScope, 'vault scope') : ''
   const workspace = sanitizePathSegment(options.workspace || DEFAULT_OWL_WORKSPACE, 'owl workspace')
-  return `kv/${scope}/svc.plus/services/sre-agent-loop/integrations/owl/${workspace}`
+  return scope
+    ? `kv/${scope}/${OWL_VAULT_SUBPATH}/${workspace}`
+    : `kv/${OWL_VAULT_SUBPATH}/${workspace}`
 }
 
 /**

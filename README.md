@@ -32,11 +32,13 @@ owl sync
 
 ### 3. 写入 Vault KV v2 密钥
 
-默认读取逻辑路径：`kv/prod/svc.plus/services/sre-agent-loop/integrations/owl/default`  
-对应 KV v2 API：`<baseUrl>/v1/kv/data/prod/svc.plus/services/sre-agent-loop/integrations/owl/default`
+默认读取逻辑路径：`kv/observability/datakit/hk-commercial`（`vault kv get -mount="kv" "observability/datakit/hk-commercial"`）  
+对应 KV v2 API：`<baseUrl>/v1/kv/data/observability/datakit/hk-commercial`
+
+若需向该共享 Secret 补充 Owl 换绑凭据（保留原有 `DATAWAY_*` / `OTEL_*` 字段），使用 `vault kv patch`：
 
 ```bash
-vault kv put kv/prod/svc.plus/services/sre-agent-loop/integrations/owl/default \
+vault kv patch -mount="kv" "observability/datakit/hk-commercial" \
   OWL_REGISTRY_ENDPOINT="https://<your-owl-registry>" \
   OWL_TOKEN="<long-term-owl-token>"
 ```
@@ -53,7 +55,7 @@ vault kv put kv/prod/svc.plus/services/sre-agent-loop/integrations/owl/default \
 
 ### 4. 可选插件参数与验证
 
-- 可选插件配置项：`owlBinary`（默认 `owl`）、`vaultScope`（默认 `prod`）、`owlWorkspace`（默认 `default`）、`vaultPath`、`timeoutMs`（默认 `30000`）、`reportsDir`（默认 `./owl-reports`）。
+- 可选插件配置项：`owlBinary`（默认 `owl`）、`vaultScope`（默认空，填如 `prod` 则映射为 `kv/prod/observability/datakit/<workspace>`）、`owlWorkspace`（默认 `hk-commercial`）、`vaultPath`、`timeoutMs`（默认 `30000`）、`reportsDir`（默认 `./owl-reports`）。
 - 验证：刷新 XWorkmate **Bot 团队** 面板状态卡片，或调用 `GET /plugins/connector-owl/status` 与 `POST /plugins/connector-owl/sync`。
 
 ## Features
@@ -61,7 +63,7 @@ vault kv put kv/prod/svc.plus/services/sre-agent-loop/integrations/owl/default \
 - **Optional Standalone Package**: Zero hard dependencies on other optional `@ai-workspace-lab/*` plugins; binds `connectors`, `credentials`, `tools`, and `webServer` strictly via `ctx.inject(...)`.
 - **Vault Server KV v2 Integration (`src/vault-kv.ts`)**:
   - Resolves Vault connection (`baseUrl`, `namespace`) and token (`api-key` or `grant`) from `@ai-workspace-lab/dsh-connectors` (`vault-server` / `connectors/vault-server`).
-  - Reads Owl credentials from canonical KV v2 logical path `kv/<scope>/svc.plus/services/sre-agent-loop/integrations/owl/<workspace>` (`<baseUrl>/v1/<mount>/data/<subpath>`).
+  - Reads Owl credentials from canonical KV v2 logical path `kv/observability/datakit/<workspace>` (default workspace `hk-commercial`, or `kv/<scope>/observability/datakit/<workspace>` when `vaultScope` is set; `<baseUrl>/v1/<mount>/data/<subpath>`).
   - Enforces HTTPS (`http://127.0.0.1` / `localhost` permitted for local tests only).
   - Strictly forbids storing `OWL_TEMP_CODE` in Vault or cache, never passes tokens in CLI `argv`, injects `OWL_REGISTRY_ENDPOINT` and `OWL_TOKEN` via clean child process `env` only, and scrubs secrets from all outputs/errors.
 - **Owl CLI Wrapper & `owl-diagnostics` Guards (`src/owl-cli.ts`)**:

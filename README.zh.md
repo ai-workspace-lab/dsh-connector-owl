@@ -7,7 +7,7 @@
 - **独立可选插件契约**：对其他 `@ai-workspace-lab/*` 可选插件零硬依赖，严格通过 `ctx.inject(...)` 可选绑定 `connectors`、`credentials`、`tools` 与 `webServer`。
 - **Vault Server KV v2 集成 (`src/vault-kv.ts`)**：
   - 从 `vault-server` 连接器及 `connectors/vault-server` 凭据（支持 `api-key` 与 `grant`）读取 Vault 连接配置。
-  - 从标准路径 `kv/<scope>/svc.plus/services/sre-agent-loop/integrations/owl/<workspace>` 读取 Owl 凭据（映射为 `<baseUrl>/v1/<mount>/data/<subpath>`）。
+  - 从标准路径 `kv/observability/datakit/<workspace>`（默认 `hk-commercial`，或设置 `vaultScope` 时为 `kv/<scope>/observability/datakit/<workspace>`）读取 Owl 凭据（映射为 `<baseUrl>/v1/<mount>/data/<subpath>`）。
   - 强制校验 HTTPS（仅允许本地回环 `127.0.0.1` / `localhost` 用于测试）。
   - 严禁在 Vault 或缓存中保存 `OWL_TEMP_CODE`；绝不通过 CLI `argv` 传递 Token，仅通过干净子进程 `env` 注入 `OWL_REGISTRY_ENDPOINT` 与 `OWL_TOKEN`，并在所有输出和错误中执行脱敏。
 - **Owl CLI 封装与 `owl-diagnostics` 规则校验 (`src/owl-cli.ts`)**：
