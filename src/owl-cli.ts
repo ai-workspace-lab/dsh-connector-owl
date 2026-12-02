@@ -337,9 +337,15 @@ function parseToolsFromOutput(rawOutput: string): OwlToolSummary[] {
         const obj = entry as Record<string, unknown>
         const name = typeof obj.name === 'string' ? obj.name.trim() : typeof obj.id === 'string' ? obj.id.trim() : ''
         if (name) {
+          const category =
+            typeof obj.category === 'string'
+              ? obj.category
+              : typeof obj.categoryId === 'string'
+                ? obj.categoryId
+                : undefined
           items.push({
             name,
-            category: typeof obj.category === 'string' ? obj.category : undefined,
+            category,
             description: typeof obj.description === 'string' ? obj.description : undefined,
             readonly: isReadonlyOwlTool(name),
           })
@@ -420,13 +426,20 @@ export async function syncTools(options: OwlCliRunOptions = {}): Promise<OwlSync
     }
   }
 
-  const tools = parseToolsFromOutput(res.stdout)
+  let tools = parseToolsFromOutput(res.stdout)
   let syncedCount = tools.length
   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
     const obj = parsed as Record<string, unknown>
     if (typeof obj.syncedCount === 'number') syncedCount = obj.syncedCount
     else if (typeof obj.count === 'number') syncedCount = obj.count
     else if (typeof obj.total === 'number') syncedCount = obj.total
+  }
+
+  // Owl CLI v1.10+ prints text ("Synced N categories.") on `owl sync`; follow with `owl list -f json`
+  if (tools.length === 0) {
+    const listed = await listTools(options)
+    tools = [...listed.tools]
+    syncedCount = tools.length
   }
 
   return {
@@ -441,7 +454,7 @@ export async function syncTools(options: OwlCliRunOptions = {}): Promise<OwlSync
 export async function listTools(
   options: OwlCliRunOptions & { readonly category?: string } = {},
 ): Promise<{ readonly tools: readonly OwlToolSummary[]; readonly rawOutput: string }> {
-  const args = ['list']
+  const args = ['list', '-f', 'json']
   if (options.category?.trim()) {
     args.push('--category', options.category.trim())
   }
@@ -462,10 +475,10 @@ export async function listTools(
 export async function listCategories(
   options: OwlCliRunOptions = {},
 ): Promise<{ readonly categories: readonly string[]; readonly rawOutput: string }> {
-  const res = await runOwlCommand(['categories'], options)
+  const res = await runOwlCommand(['category', 'list', '-f', 'json'], options)
   if (res.exitCode !== 0) {
     throw new OwlCliError(
-      res.stderr.trim() || res.stdout.trim() || `owl categories exited with status ${res.exitCode}`,
+      res.stderr.trim() || res.stdout.trim() || `owl category list exited with status ${res.exitCode}`,
       502,
       'owl_categories_failed',
     )
@@ -476,13 +489,20 @@ export async function listCategories(
   if (Array.isArray(parsed)) {
     for (const item of parsed) {
       if (typeof item === 'string' && item.trim()) categories.push(item.trim())
-      else if (item && typeof item === 'object' && typeof (item as { name?: unknown }).name === 'string') {
-        categories.push((item as { name: string }).name.trim())
+      else if (item && typeof item === 'object') {
+        const obj = item as { id?: unknown; name?: unknown }
+        const val = typeof obj.id === 'string' ? obj.id : typeof obj.name === 'string' ? obj.name : ''
+        if (val.trim()) categories.push(val.trim())
       }
     }
   } else if (parsed && typeof parsed === 'object' && Array.isArray((parsed as { categories?: unknown[] }).categories)) {
     for (const item of (parsed as { categories: unknown[] }).categories) {
       if (typeof item === 'string' && item.trim()) categories.push(item.trim())
+      else if (item && typeof item === 'object') {
+        const obj = item as { id?: unknown; name?: unknown }
+        const val = typeof obj.id === 'string' ? obj.id : typeof obj.name === 'string' ? obj.name : ''
+        if (val.trim()) categories.push(val.trim())
+      }
     }
   } else {
     for (const line of res.stdout.split(/\r?\n/)) {
