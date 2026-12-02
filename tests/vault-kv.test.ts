@@ -22,12 +22,18 @@ describe('vault-kv', () => {
   })
 
   it('builds canonical Vault KV v2 logical path and API read URL', () => {
+    const defaultLogical = buildOwlVaultLogicalPath()
+    expect(defaultLogical).toBe('kv/observability/datakit/hk-commercial')
+    expect(buildVaultKv2ReadUrl('https://vault.example.com:8200', defaultLogical)).toBe(
+      'https://vault.example.com:8200/v1/kv/data/observability/datakit/hk-commercial',
+    )
+
     const logicalPath = buildOwlVaultLogicalPath({ scope: 'prod', workspace: 'core-obs' })
-    expect(logicalPath).toBe('kv/prod/svc.plus/services/sre-agent-loop/integrations/owl/core-obs')
+    expect(logicalPath).toBe('kv/prod/observability/datakit/core-obs')
 
     const apiUrl = buildVaultKv2ReadUrl('https://vault.example.com:8200', logicalPath)
     expect(apiUrl).toBe(
-      'https://vault.example.com:8200/v1/kv/data/prod/svc.plus/services/sre-agent-loop/integrations/owl/core-obs',
+      'https://vault.example.com:8200/v1/kv/data/prod/observability/datakit/core-obs',
     )
   })
 
@@ -85,12 +91,12 @@ describe('vault-kv', () => {
 
     const creds = await readOwlCredentialsFromVault({
       ctx: mockCtx,
-      config: { scope: 'prod', workspace: 'default' },
+      config: { workspace: 'hk-commercial' },
       fetchFn: mockFetch,
     })
 
     expect(requestedUrl).toBe(
-      'https://vault.svc.plus:8200/v1/kv/data/prod/svc.plus/services/sre-agent-loop/integrations/owl/default',
+      'https://vault.svc.plus:8200/v1/kv/data/observability/datakit/hk-commercial',
     )
     expect(requestedHeaders['X-Vault-Token']).toBe(vaultToken)
     expect(requestedHeaders['X-Vault-Namespace']).toBe('admin/prod')
@@ -98,7 +104,7 @@ describe('vault-kv', () => {
       token: owlToken,
       endpoint: 'https://owl.guance.example.com',
       endpointHost: 'owl.guance.example.com',
-      vaultPath: 'kv/prod/svc.plus/services/sre-agent-loop/integrations/owl/default',
+      vaultPath: 'kv/observability/datakit/hk-commercial',
       namespace: 'admin/prod',
     })
   })

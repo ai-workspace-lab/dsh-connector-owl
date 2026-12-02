@@ -45,8 +45,8 @@ export const inject: string[] = []
 
 export const Config = z.object({
   owlBinary: z.string().default('owl'),
-  vaultScope: z.string().default('prod'),
-  owlWorkspace: z.string().default('default'),
+  vaultScope: z.string().default(''),
+  owlWorkspace: z.string().default('hk-commercial'),
   vaultPath: z.string().default(''),
   vaultBaseUrl: z.string().default(''),
   vaultNamespace: z.string().default(''),
@@ -163,7 +163,7 @@ export class OwlConnectorService extends Service implements OwlMcpRuntime, OwlRo
       namespace: this.pluginConfig.vaultNamespace || undefined,
       token: this.pluginConfig.vaultToken || undefined,
       vaultPath: this.pluginConfig.vaultPath || undefined,
-      scope: this.pluginConfig.vaultScope || undefined,
+      scope: this.pluginConfig.vaultScope?.trim() ?? '',
       workspace: this.pluginConfig.owlWorkspace || undefined,
     }
   }
