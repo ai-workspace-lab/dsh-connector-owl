@@ -1,0 +1,3 @@
+- insert:
+    - id: connector-owl
+      name: '@ai-workspace-lab/dsh-connector-owl'
