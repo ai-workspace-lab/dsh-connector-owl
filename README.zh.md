@@ -18,8 +18,8 @@
   - 提供 `saveOwlMarkdownReport(dir, report)`，在 `./owl-reports/` 下生成脱敏后的标准诊断 Markdown 报告。
 - **标准 MCP 适配器 (`src/mcp-server.ts`)**：
   - 实现 JSON-RPC 2.0（`initialize`、`notifications/initialized`、`tools/list`、`tools/call`）与 `startStdioMcpServer()` 标准输入输出循环，暴露 `owl_sync`、`owl_list`、`owl_show`、`owl_exec_readonly`、`owl_data_show` 供本地 Gemini / Codex CLI 接入。
-- **桌面鉴权路由 (`src/routes.ts`)**：
-  - 提供受 `webServer.verifyDesktop` 保护的 `GET /plugins/connector-owl/status` 与 `POST /plugins/connector-owl/sync`，全程零 Token 泄露。
+- **桌面鉴权路由与在线配置 (`src/routes.ts`, `src/config-store.ts`)**：
+  - 提供受 `webServer.verifyDesktop` 保护的 `GET /plugins/connector-owl/status`、`POST /plugins/connector-owl/sync` 以及 `GET` / `POST /plugins/connector-owl/config`，全程零 Token 泄露；非敏感配置持久化至 `$DSH_HOME/storages/connector-owl.json`，直连 `OWL_TOKEN` 仅加密存储于 `dsh-credentials` (`connectors/guance-owl`)。
 
 ## 开发与校验
 

@@ -1,5 +1,6 @@
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { Readable } from 'node:stream'
 import os from 'node:os'
 import path from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
@@ -265,6 +266,185 @@ describe('dsh-connector-owl Cordis plugin', () => {
     const status = await ctx.connectorOwl.getStatus()
     expect(status.owlCliDetected).toBe(false)
     expect(status.vaultConfigured).toBe(false)
+    expect(status.credentialsReady).toBe(false)
+    expect(status.credentialSource).toBe('none')
     expect(status.cachedToolsCount).toBe(0)
+  })
+
+  it('persists non-secret config, saves direct OWL_TOKEN only in credentials, and distinguishes Vault connection from missing OWL_TOKEN', async () => {
+    const dshHome = await mkdtemp(path.join(os.tmpdir(), 'owl-dsh-home-'))
+    try {
+      const ctx = new Context()
+      const routes = new Map<
+        string,
+        (req: IncomingMessage, res: ServerResponse) => Promise<void> | void
+      >()
+      const instanceSettings = new Map<string, Record<string, unknown>>([
+        ['vault-server', { enabled: true, baseUrl: 'https://vault.internal:8200' }],
+      ])
+      const storedCreds = new Map<string, Record<string, unknown>>([
+        ['connectors/vault-server', { kind: 'api-key', key: 'hvs.VaultOnlyToken123' }],
+      ])
+
+      class MockWebServer extends Service {
+        constructor(c: Context) {
+          super(c, 'webServer')
+        }
+        register(route: {
+          kind: 'exact'
+          path: string
+          handler: (req: IncomingMessage, res: ServerResponse) => Promise<void> | void
+        }) {
+          routes.set(route.path, route.handler)
+          return () => routes.delete(route.path)
+        }
+        async verifyDesktop() {
+          return true
+        }
+      }
+
+      class MockConnectors extends Service {
+        constructor(c: Context) {
+          super(c, 'connectors')
+        }
+        registerPackage() {
+          return () => {}
+        }
+        getInstanceSettings(id: string) {
+          return instanceSettings.get(id) ?? { enabled: false }
+        }
+        async updateInstanceSettings(id: string, patch: Record<string, unknown>) {
+          const prev = instanceSettings.get(id) ?? { enabled: false }
+          const next = { ...prev, ...patch }
+          instanceSettings.set(id, next)
+          return next
+        }
+      }
+
+      class MockCredentials extends Service {
+        constructor(c: Context) {
+          super(c, 'credentials')
+        }
+        async readRecord(key: string) {
+          return storedCreds.get(key)
+        }
+        async saveToken(key: string, token: string) {
+          storedCreds.set(key, { kind: 'api-key', key: token })
+        }
+        async delete(key: string) {
+          storedCreds.delete(key)
+        }
+      }
+
+      ctx.plugin(MockWebServer)
+      ctx.plugin(MockConnectors)
+      ctx.plugin(MockCredentials)
+
+      // Vault responds with DataWay/OTLP fields only (no OWL_TOKEN yet)
+      const fetchMissingOwl = (async () =>
+        new Response(
+          JSON.stringify({
+            data: {
+              data: {
+                DATAWAY_URL: 'https://cn6-openway.guance.com?token=tkn_abc123456789',
+                OTEL_TOKEN: 'tkn_abc123456789',
+              },
+            },
+          }),
+          { status: 200 },
+        )) as typeof fetch
+
+      applyConnectorOwl(ctx, { dshHome }, { fetchFn: fetchMissingOwl })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      const statusRes = createMockRes()
+      await routes.get('/plugins/connector-owl/status')!(
+        { method: 'GET', url: '/plugins/connector-owl/status', headers: { host: '127.0.0.1' } } as IncomingMessage,
+        statusRes.res,
+      )
+      const missingStatus = statusRes.read()
+      expect(missingStatus.statusCode).toBe(200)
+      expect(missingStatus.body).toMatchObject({
+        vaultConfigured: true,
+        credentialsReady: false,
+        credentialSource: 'none',
+        vaultPath: 'kv/observability/datakit/hk-commercial',
+      })
+      expect((missingStatus.body as { credentialWarning?: string }).credentialWarning).toContain(
+        'missing OWL_TOKEN',
+      )
+
+      // Save non-secret config + direct OWL_TOKEN via POST /plugins/connector-owl/config
+      const directSecret = 'owl_direct_secret_987654'
+      const bodyJson = JSON.stringify({
+        owlBinary: mockBin,
+        vaultPath: 'kv/observability/datakit/custom-ws',
+        vaultBaseUrl: 'https://vault.svc.plus',
+        owlEndpoint: 'https://cn6-owl-api.guance.com',
+        owlToken: directSecret,
+        reportsDir: './custom-owl-reports',
+        timeoutMs: 45_000,
+      })
+      const postReq = Object.assign(Readable.from([bodyJson]), {
+        method: 'POST',
+        url: '/plugins/connector-owl/config',
+        headers: { host: '127.0.0.1', 'content-type': 'application/json' },
+      }) as unknown as IncomingMessage
+      const postRes = createMockRes()
+      await routes.get('/plugins/connector-owl/config')!(postReq, postRes.res)
+      const postOut = postRes.read()
+      expect(postOut.statusCode).toBe(200)
+      expect(postOut.rawBody).not.toContain(directSecret)
+      expect(postOut.body).toMatchObject({
+        ok: true,
+        config: {
+          owlBinary: mockBin,
+          vaultPath: 'kv/observability/datakit/custom-ws',
+          vaultBaseUrl: 'https://vault.svc.plus',
+          owlEndpoint: 'https://cn6-owl-api.guance.com',
+          reportsDir: './custom-owl-reports',
+          timeoutMs: 45_000,
+          directTokenConfigured: true,
+        },
+        status: {
+          owlCliDetected: true,
+          vaultConfigured: true,
+          credentialsReady: true,
+          credentialSource: 'connector',
+          endpointHost: 'cn6-owl-api.guance.com',
+          directTokenConfigured: true,
+        },
+      })
+
+      // Non-secret config written to storages/connector-owl.json; zero secrets on disk
+      const persistedText = await readFile(
+        path.join(dshHome, 'storages', 'connector-owl.json'),
+        'utf8',
+      )
+      expect(persistedText).toContain('kv/observability/datakit/custom-ws')
+      expect(persistedText).toContain('https://cn6-owl-api.guance.com')
+      expect(persistedText).not.toContain(directSecret)
+      expect(storedCreds.get('connectors/guance-owl')).toMatchObject({
+        kind: 'api-key',
+        key: directSecret,
+      })
+
+      // Reloading plugin in a fresh Context restores persisted non-secret config
+      const ctx2 = new Context()
+      ctx2.plugin(MockConnectors)
+      ctx2.plugin(MockCredentials)
+      applyConnectorOwl(ctx2, { dshHome }, { fetchFn: fetchMissingOwl })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      const reloadedStatus = await ctx2.connectorOwl.getStatus()
+      expect(reloadedStatus).toMatchObject({
+        owlCliDetected: true,
+        vaultPath: 'kv/observability/datakit/custom-ws',
+        credentialsReady: true,
+        credentialSource: 'connector',
+        endpointHost: 'cn6-owl-api.guance.com',
+      })
+    } finally {
+      await rm(dshHome, { recursive: true, force: true })
+    }
   })
 })

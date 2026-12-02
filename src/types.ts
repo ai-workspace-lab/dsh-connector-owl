@@ -1,4 +1,5 @@
 export interface OwlConnectorConfig {
+  readonly dshHome?: string
   readonly owlBinary?: string
   readonly vaultScope?: string
   readonly owlWorkspace?: string
@@ -6,9 +7,51 @@ export interface OwlConnectorConfig {
   readonly vaultBaseUrl?: string
   readonly vaultNamespace?: string
   readonly vaultToken?: string
+  readonly owlEndpoint?: string
   readonly timeoutMs?: number
   readonly reportsDir?: string
 }
+
+export interface OwlPersistedConfig {
+  readonly owlBinary?: string
+  readonly vaultScope?: string
+  readonly owlWorkspace?: string
+  readonly vaultPath?: string
+  readonly vaultBaseUrl?: string
+  readonly vaultNamespace?: string
+  readonly owlEndpoint?: string
+  readonly timeoutMs?: number
+  readonly reportsDir?: string
+}
+
+export interface OwlConfigView {
+  readonly owlBinary: string
+  readonly vaultScope: string
+  readonly owlWorkspace: string
+  readonly vaultPath: string
+  readonly vaultBaseUrl?: string
+  readonly vaultNamespace?: string
+  readonly owlEndpoint?: string
+  readonly timeoutMs: number
+  readonly reportsDir: string
+  readonly directTokenConfigured: boolean
+}
+
+export interface OwlConfigUpdateInput {
+  readonly owlBinary?: string
+  readonly vaultScope?: string
+  readonly owlWorkspace?: string
+  readonly vaultPath?: string
+  readonly vaultBaseUrl?: string
+  readonly vaultNamespace?: string
+  readonly owlEndpoint?: string
+  readonly owlToken?: string
+  readonly clearDirectToken?: boolean
+  readonly timeoutMs?: number
+  readonly reportsDir?: string
+}
+
+export type OwlCredentialSource = 'connector' | 'vault' | 'none'
 
 export interface OwlVaultConfig {
   readonly baseUrl?: string
@@ -69,9 +112,18 @@ export interface OwlExecResult {
 export interface OwlStatusResponse {
   readonly owlCliDetected: boolean
   readonly owlVersion?: string
+  readonly owlBinary?: string
   readonly vaultConfigured: boolean
   readonly vaultPath: string
+  readonly vaultBaseUrl?: string
+  readonly credentialsReady: boolean
+  readonly credentialSource: OwlCredentialSource
+  readonly directTokenConfigured?: boolean
+  readonly credentialWarning?: string
   readonly endpointHost?: string
+  readonly owlEndpoint?: string
+  readonly reportsDir?: string
+  readonly timeoutMs?: number
   readonly cachedToolsCount: number
   readonly lastSyncedAt?: string
 }

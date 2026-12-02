@@ -45,6 +45,8 @@ interface CredentialsServiceLike {
 
 export const VAULT_CONNECTOR_ID = 'vault-server'
 export const VAULT_CREDENTIAL_KEY = 'connectors/vault-server'
+export const OWL_CONNECTOR_ID = 'guance-owl'
+export const OWL_CREDENTIAL_KEY = 'connectors/guance-owl'
 export const DEFAULT_VAULT_SCOPE = ''
 export const DEFAULT_OWL_WORKSPACE = 'hk-commercial'
 export const OWL_VAULT_SUBPATH = 'observability/datakit'
@@ -305,11 +307,87 @@ function readStringField(
 }
 
 /**
+ * Reads direct Guance Owl connector credentials (`connectors/guance-owl` + endpoint).
+ * Returns credential readiness and any safe non-secret diagnostic warning.
+ */
+export async function readDirectOwlCredentials(options: {
+  readonly ctx?: Context
+  readonly owlEndpoint?: string
+  readonly vaultPath?: string
+} = {}): Promise<{
+  readonly tokenConfigured: boolean
+  readonly owlEndpoint?: string
+  readonly credentials?: OwlVaultCredentials
+  readonly warning?: string
+}> {
+  const connectors = getContextService<ConnectorsServiceLike>(options.ctx, 'connectors')
+  const credentials = getContextService<CredentialsServiceLike>(options.ctx, 'credentials')
+  const guanceSettings = connectors?.getInstanceSettings?.(OWL_CONNECTOR_ID)
+
+  let token: string | undefined
+  if (credentials && typeof credentials.readRecord === 'function') {
+    const record = await credentials.readRecord(OWL_CREDENTIAL_KEY).catch(() => undefined)
+    if (record?.kind === 'api-key' && record.key?.trim()) {
+      token = record.key.trim()
+    } else if (record?.kind === 'grant' && record.payload?.accessToken?.trim()) {
+      token = record.payload.accessToken.trim()
+    }
+  }
+
+  if (!token && credentials && typeof credentials.resolve === 'function') {
+    const envRef = guanceSettings?.envRef?.trim() || 'OWL_TOKEN'
+    if (ENV_REF_PATTERN.test(envRef)) {
+      const resolved = await credentials.resolve(envRef).catch(() => undefined)
+      if (resolved?.value?.trim()) {
+        token = resolved.value.trim()
+      }
+    }
+  }
+
+  const rawEndpoint = options.owlEndpoint?.trim() || guanceSettings?.baseUrl?.trim()
+  if (!rawEndpoint) {
+    return {
+      tokenConfigured: Boolean(token),
+      warning: token ? '已配置直连 OWL_TOKEN，请补充观测云 Owl Endpoint' : undefined,
+    }
+  }
+
+  let validated: { endpoint: string; host: string }
+  try {
+    validated = validateOwlEndpointUrl(rawEndpoint)
+  } catch (err) {
+    return {
+      tokenConfigured: Boolean(token),
+      warning: err instanceof Error ? err.message : String(err),
+    }
+  }
+
+  if (!token) {
+    return {
+      tokenConfigured: false,
+      owlEndpoint: validated.endpoint,
+    }
+  }
+
+  return {
+    tokenConfigured: true,
+    owlEndpoint: validated.endpoint,
+    credentials: {
+      token,
+      endpoint: validated.endpoint,
+      endpointHost: validated.host,
+      vaultPath: options.vaultPath || buildOwlVaultLogicalPath(),
+      namespace: guanceSettings?.namespace?.trim() || undefined,
+    },
+  }
+}
+
+/**
  * Fetches Owl runtime credentials (`OWL_TOKEN`, `OWL_REGISTRY_ENDPOINT`) from Vault KV v2.
  */
 export async function readOwlCredentialsFromVault(options: {
   readonly ctx?: Context
-  readonly config?: OwlVaultConfig
+  readonly config?: OwlVaultConfig & { readonly fallbackEndpoint?: string }
   readonly fetchFn?: typeof fetch
   readonly timeoutMs?: number
 } = {}): Promise<OwlVaultCredentials> {
@@ -378,12 +456,13 @@ export async function readOwlCredentialsFromVault(options: {
       )
     }
 
-    const rawEndpoint = readStringField(secretData, [
-      'OWL_REGISTRY_ENDPOINT',
-      'owl_registry_endpoint',
-      'endpoint',
-      'registry_endpoint',
-    ])
+    const rawEndpoint =
+      readStringField(secretData, [
+        'OWL_REGISTRY_ENDPOINT',
+        'owl_registry_endpoint',
+        'endpoint',
+        'registry_endpoint',
+      ]) ?? options.config?.fallbackEndpoint?.trim()
     if (!rawEndpoint) {
       throw new OwlVaultError(
         `Vault secret at ${conn.vaultPath} is missing OWL_REGISTRY_ENDPOINT`,

@@ -53,9 +53,14 @@ vault kv patch -mount="kv" "observability/datakit/hk-commercial" \
 > [!CAUTION]
 > **严禁**将一次性授权码 `OWL_TEMP_CODE`（以及 `temp_code` / `tempcode`）写入 Vault 或本地缓存，插件检测到该字段会直接拒绝读取。
 
-### 4. 可选插件参数与验证
+### 4. 在线配置与验证
 
-- 可选插件配置项：`owlBinary`（默认 `owl`）、`vaultScope`（默认空，填如 `prod` 则映射为 `kv/prod/observability/datakit/<workspace>`）、`owlWorkspace`（默认 `hk-commercial`）、`vaultPath`、`timeoutMs`（默认 `30000`）、`reportsDir`（默认 `./owl-reports`）。
+- 在 XWorkmate **Bot 团队** 面板点击 **观测云 Owl 连接器** 卡片上的 **「配置」** 按钮（或调用 `GET` / `POST /plugins/connector-owl/config`）：
+  - **支持两种凭据模式**：
+    1. **Vault KV v2 托管**（默认）：读取 `vaultPath`（默认 `kv/observability/datakit/hk-commercial`，支持自定义覆盖或填写 `vaultBaseUrl`）；
+    2. **直连 DSH 加密凭据**：直接在配置面板填写 **观测云 Owl Endpoint**（`owlEndpoint`）与长期 **`OWL_TOKEN`**，Token 仅加密写入 `dsh-credentials`（`connectors/guance-owl`），非敏感参数持久化至 `$DSH_HOME/storages/connector-owl.json`。
+  - **可调运行时参数**：`owlBinary`（默认 `owl`，支持 `~/...` 路径）、`vaultPath`、`vaultBaseUrl`、`vaultScope`、`owlWorkspace`（默认 `hk-commercial`）、`timeoutMs`（默认 `30000`）、`reportsDir`（默认 `./owl-reports`）。
+- 若缺少 `OWL_TOKEN`：在观测云 Studio → **集成 / AI / Owl CLI** 生成 `OWL_REGISTRY_ENDPOINT` 与一次性 `OWL_TEMP_CODE`（30 分钟有效），在本机运行 `owl login --dpop`（或 `owl profile add`）换取长期 Token 后，通过 `vault kv patch -mount="kv" "observability/datakit/hk-commercial"` 写入 Vault，或直接在卡片 **「配置」** 面板保存。
 - 验证：刷新 XWorkmate **Bot 团队** 面板状态卡片，或调用 `GET /plugins/connector-owl/status` 与 `POST /plugins/connector-owl/sync`。
 
 ## Features
@@ -75,7 +80,7 @@ vault kv patch -mount="kv" "observability/datakit/hk-commercial" \
 - **Standard MCP Adapter (`src/mcp-server.ts`)**:
   - JSON-RPC 2.0 handler (`initialize`, `notifications/initialized`, `tools/list`, `tools/call`) + `startStdioMcpServer()` newline-delimited stdio loop exposing `owl_sync`, `owl_list`, `owl_show`, `owl_exec_readonly`, `owl_data_show` for Gemini / Codex CLIs.
 - **Host HTTP Routes (`src/routes.ts`)**:
-  - `GET /plugins/connector-owl/status` and `POST /plugins/connector-owl/sync` guarded by `webServer.verifyDesktop` with zero token exposure.
+  - `GET /plugins/connector-owl/status`, `POST /plugins/connector-owl/sync`, and `GET` / `POST /plugins/connector-owl/config` guarded by `webServer.verifyDesktop` with zero token exposure (non-secret runtime settings persist to `$DSH_HOME/storages/connector-owl.json`, while `owlToken` is saved strictly via `dsh-credentials`).
 
 ## Development
 

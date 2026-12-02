@@ -1,11 +1,18 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import {
+  loadPersistedOwlConfig,
+  resolveOwlConfigStorePath,
+  sanitizePersistedOwlConfig,
+  savePersistedOwlConfig,
+} from './config-store.js'
 import { callOwlMcpTool, OWL_MCP_TOOLS, type OwlMcpRuntime } from './mcp-server.js'
 import {
   detectOwlCli,
   execReadonly,
   listDataFiles,
   listTools,
+  resolveOwlBinaryPath,
   showDataFile,
   showTool,
   syncTools,
@@ -13,22 +20,35 @@ import {
 import { applyOwlConnectorRoutes, type OwlRouteService } from './routes.js'
 import type {
   OwlCliDetectionResult,
+  OwlConfigUpdateInput,
+  OwlConfigView,
   OwlConnectorConfig,
+  OwlCredentialSource,
   OwlExecResult,
+  OwlPersistedConfig,
   OwlStatusResponse,
   OwlSyncResponse,
   OwlToolSummary,
   OwlVaultCredentials,
 } from './types.js'
 import {
+  assertNoOwlTempCode,
   buildOwlVaultLogicalPath,
+  DEFAULT_OWL_WORKSPACE,
+  DEFAULT_VAULT_SCOPE,
+  OWL_CONNECTOR_ID,
+  OWL_CREDENTIAL_KEY,
+  OwlVaultError,
   parseVaultKv2LogicalPath,
+  readDirectOwlCredentials,
   readOwlCredentialsFromVault,
   redactSecret,
   resolveVaultConnectorConfig,
+  VAULT_CONNECTOR_ID,
 } from './vault-kv.js'
 
 export * from './types.js'
+export * from './config-store.js'
 export * from './vault-kv.js'
 export * from './owl-cli.js'
 export * from './mcp-server.js'
@@ -44,6 +64,7 @@ export const name = '@ai-workspace-lab/dsh-connector-owl'
 export const inject: string[] = []
 
 export const Config = z.object({
+  dshHome: z.string().default(''),
   owlBinary: z.string().default('owl'),
   vaultScope: z.string().default(''),
   owlWorkspace: z.string().default('hk-commercial'),
@@ -51,6 +72,7 @@ export const Config = z.object({
   vaultBaseUrl: z.string().default(''),
   vaultNamespace: z.string().default(''),
   vaultToken: z.string().default(''),
+  owlEndpoint: z.string().default(''),
   timeoutMs: z.number().default(30_000),
   reportsDir: z.string().default('./owl-reports'),
 })
@@ -79,6 +101,20 @@ interface ConnectorPackageLike {
 
 interface ConnectorsRegistryLike {
   registerPackage?(pkg: ConnectorPackageLike): () => void
+  updateInstanceSettings?(
+    id: string,
+    patch: {
+      readonly enabled?: boolean
+      readonly baseUrl?: string
+      readonly namespace?: string
+      readonly envRef?: string
+    },
+  ): Promise<unknown>
+}
+
+interface CredentialsRegistryLike {
+  saveToken?(key: string, token: string): Promise<void>
+  delete?(key: string): Promise<void>
 }
 
 interface ToolOutputBlock {
@@ -140,6 +176,8 @@ function getContextService<T>(ctx: Context, serviceName: string): T | undefined 
 
 export class OwlConnectorService extends Service implements OwlMcpRuntime, OwlRouteService {
   private readonly pluginConfig: OwlConnectorConfig
+  private readonly storePath?: string
+  private persistedConfig: OwlPersistedConfig
   private readonly fetchFn?: typeof fetch
   private readonly detectCliFn: typeof detectOwlCli
   private cachedTools: OwlToolSummary[] = []
@@ -155,95 +193,270 @@ export class OwlConnectorService extends Service implements OwlMcpRuntime, OwlRo
     this.pluginConfig = config
     this.fetchFn = deps.fetchFn
     this.detectCliFn = deps.detectCliFn ?? detectOwlCli
+
+    const hasExplicitOrEnvHome = Boolean(
+      config.dshHome?.trim() || process.env.DSH_HOME?.trim() || process.env.XWORKMATE_DSH_HOME?.trim(),
+    )
+    if (hasExplicitOrEnvHome || !process.env.VITEST) {
+      this.storePath = resolveOwlConfigStorePath(config.dshHome)
+      this.persistedConfig = loadPersistedOwlConfig(this.storePath)
+    } else {
+      this.persistedConfig = {}
+    }
+  }
+
+  private getEffectiveConfig(): OwlConnectorConfig {
+    return {
+      ...this.pluginConfig,
+      ...this.persistedConfig,
+    }
   }
 
   private getVaultConfig() {
+    const cfg = this.getEffectiveConfig()
     return {
-      baseUrl: this.pluginConfig.vaultBaseUrl || undefined,
-      namespace: this.pluginConfig.vaultNamespace || undefined,
-      token: this.pluginConfig.vaultToken || undefined,
-      vaultPath: this.pluginConfig.vaultPath || undefined,
-      scope: this.pluginConfig.vaultScope?.trim() ?? '',
-      workspace: this.pluginConfig.owlWorkspace || undefined,
+      baseUrl: cfg.vaultBaseUrl || undefined,
+      namespace: cfg.vaultNamespace || undefined,
+      token: cfg.vaultToken || undefined,
+      vaultPath: cfg.vaultPath || undefined,
+      scope: cfg.vaultScope?.trim() ?? DEFAULT_VAULT_SCOPE,
+      workspace: cfg.owlWorkspace || DEFAULT_OWL_WORKSPACE,
+      fallbackEndpoint: cfg.owlEndpoint || undefined,
     }
   }
 
   private resolveConfiguredVaultPath(): string {
-    if (this.pluginConfig.vaultPath?.trim()) {
-      return parseVaultKv2LogicalPath(this.pluginConfig.vaultPath).normalizedPath
+    const cfg = this.getEffectiveConfig()
+    if (cfg.vaultPath?.trim()) {
+      return parseVaultKv2LogicalPath(cfg.vaultPath).normalizedPath
     }
     return buildOwlVaultLogicalPath({
-      scope: this.pluginConfig.vaultScope,
-      workspace: this.pluginConfig.owlWorkspace,
+      scope: cfg.vaultScope,
+      workspace: cfg.owlWorkspace,
     })
   }
 
-  private async resolveOptionalOwlCredentials(): Promise<OwlVaultCredentials | undefined> {
-    const conn = await resolveVaultConnectorConfig(this.ctx, this.getVaultConfig())
-    if (!conn.configured) {
-      return undefined
-    }
-    const creds = await readOwlCredentialsFromVault({
+  private async resolveOwlCredentials(
+    opts: { readonly throwOnVaultError?: boolean } = {},
+  ): Promise<{
+    readonly source: OwlCredentialSource
+    readonly directTokenConfigured: boolean
+    readonly owlEndpoint?: string
+    readonly credentials?: OwlVaultCredentials
+    readonly warning?: string
+  }> {
+    const cfg = this.getEffectiveConfig()
+    const vaultPath = this.resolveConfiguredVaultPath()
+
+    const direct = await readDirectOwlCredentials({
       ctx: this.ctx,
-      config: this.getVaultConfig(),
-      fetchFn: this.fetchFn,
-      timeoutMs: this.pluginConfig.timeoutMs,
+      owlEndpoint: cfg.owlEndpoint,
+      vaultPath,
     })
-    this.lastEndpointHost = creds.endpointHost
-    return creds
-  }
+    if (direct.credentials) {
+      this.lastEndpointHost = direct.credentials.endpointHost
+      return {
+        source: 'connector',
+        directTokenConfigured: true,
+        owlEndpoint: direct.credentials.endpoint,
+        credentials: direct.credentials,
+      }
+    }
 
-  private async buildCliOptions() {
-    const conn = await resolveVaultConnectorConfig(this.ctx, this.getVaultConfig())
-    const creds = conn.configured
-      ? await readOwlCredentialsFromVault({
+    const vaultConn = await resolveVaultConnectorConfig(this.ctx, this.getVaultConfig())
+    if (vaultConn.configured) {
+      try {
+        const creds = await readOwlCredentialsFromVault({
           ctx: this.ctx,
           config: this.getVaultConfig(),
           fetchFn: this.fetchFn,
-          timeoutMs: this.pluginConfig.timeoutMs,
+          timeoutMs: cfg.timeoutMs,
         })
-      : undefined
-    if (creds) {
-      this.lastEndpointHost = creds.endpointHost
-    }
-    return {
-      binaryPath: this.pluginConfig.owlBinary || 'owl',
-      endpoint: creds?.endpoint,
-      token: creds?.token,
-      timeoutMs: this.pluginConfig.timeoutMs,
-      secretsToRedact: [creds?.token, conn.token, this.pluginConfig.vaultToken],
-    }
-  }
-
-  async detectCli(): Promise<OwlCliDetectionResult> {
-    return this.detectCliFn({
-      binaryPath: this.pluginConfig.owlBinary || 'owl',
-      timeoutMs: this.pluginConfig.timeoutMs,
-    })
-  }
-
-  async getStatus(): Promise<OwlStatusResponse> {
-    const [cli, vaultConn] = await Promise.all([
-      this.detectCli(),
-      resolveVaultConnectorConfig(this.ctx, this.getVaultConfig()),
-    ])
-
-    let endpointHost = this.lastEndpointHost
-    if (!endpointHost && vaultConn.configured) {
-      try {
-        const creds = await this.resolveOptionalOwlCredentials()
-        endpointHost = creds?.endpointHost
-      } catch {
-        // Status endpoint stays resilient if Vault is momentarily unreachable
+        this.lastEndpointHost = creds.endpointHost
+        return {
+          source: 'vault',
+          directTokenConfigured: direct.tokenConfigured,
+          owlEndpoint: creds.endpoint,
+          credentials: creds,
+        }
+      } catch (err) {
+        if (opts.throwOnVaultError) {
+          throw err
+        }
+        return {
+          source: 'none',
+          directTokenConfigured: direct.tokenConfigured,
+          owlEndpoint: direct.owlEndpoint ?? cfg.owlEndpoint,
+          warning: redactSecret(
+            err instanceof Error ? err.message : String(err),
+            [vaultConn.token, cfg.vaultToken],
+          ),
+        }
       }
     }
 
     return {
+      source: 'none',
+      directTokenConfigured: direct.tokenConfigured,
+      owlEndpoint: direct.owlEndpoint ?? cfg.owlEndpoint,
+      warning: direct.warning ?? vaultConn.warning,
+    }
+  }
+
+  private async buildCliOptions() {
+    const cfg = this.getEffectiveConfig()
+    const vaultConn = await resolveVaultConnectorConfig(this.ctx, this.getVaultConfig())
+    const direct = await readDirectOwlCredentials({
+      ctx: this.ctx,
+      owlEndpoint: cfg.owlEndpoint,
+      vaultPath: this.resolveConfiguredVaultPath(),
+    })
+
+    let creds = direct.credentials
+    if (!creds && vaultConn.configured) {
+      creds = await readOwlCredentialsFromVault({
+        ctx: this.ctx,
+        config: this.getVaultConfig(),
+        fetchFn: this.fetchFn,
+        timeoutMs: cfg.timeoutMs,
+      })
+    }
+    if (creds) {
+      this.lastEndpointHost = creds.endpointHost
+    }
+
+    return {
+      binaryPath: resolveOwlBinaryPath(cfg.owlBinary),
+      endpoint: creds?.endpoint,
+      token: creds?.token,
+      timeoutMs: cfg.timeoutMs,
+      secretsToRedact: [creds?.token, vaultConn.token, cfg.vaultToken],
+    }
+  }
+
+  async detectCli(): Promise<OwlCliDetectionResult> {
+    const cfg = this.getEffectiveConfig()
+    return this.detectCliFn({
+      binaryPath: resolveOwlBinaryPath(cfg.owlBinary),
+      timeoutMs: cfg.timeoutMs,
+    })
+  }
+
+  async getConfig(): Promise<OwlConfigView> {
+    const cfg = this.getEffectiveConfig()
+    const direct = await readDirectOwlCredentials({
+      ctx: this.ctx,
+      owlEndpoint: cfg.owlEndpoint,
+      vaultPath: this.resolveConfiguredVaultPath(),
+    })
+    return {
+      owlBinary: cfg.owlBinary?.trim() || 'owl',
+      vaultScope: cfg.vaultScope?.trim() ?? DEFAULT_VAULT_SCOPE,
+      owlWorkspace: cfg.owlWorkspace?.trim() || DEFAULT_OWL_WORKSPACE,
+      vaultPath: this.resolveConfiguredVaultPath(),
+      vaultBaseUrl: cfg.vaultBaseUrl?.trim() || undefined,
+      vaultNamespace: cfg.vaultNamespace?.trim() || undefined,
+      owlEndpoint: direct.owlEndpoint ?? (cfg.owlEndpoint?.trim() || undefined),
+      timeoutMs: cfg.timeoutMs ?? 30_000,
+      reportsDir: cfg.reportsDir?.trim() || './owl-reports',
+      directTokenConfigured: direct.tokenConfigured,
+    }
+  }
+
+  async updateConfig(input: OwlConfigUpdateInput): Promise<{
+    readonly ok: true
+    readonly config: OwlConfigView
+    readonly status: OwlStatusResponse
+  }> {
+    assertNoOwlTempCode(input as unknown as Record<string, unknown>, 'Owl config request')
+
+    const rawToken = typeof input.owlToken === 'string' ? input.owlToken.trim() : ''
+    if (rawToken) {
+      assertNoOwlTempCode({ [rawToken]: true }, 'OWL_TOKEN input')
+      if (/^owl_temp_/i.test(rawToken)) {
+        throw new OwlVaultError(
+          'Storing OWL_TEMP_CODE in Owl config is strictly forbidden; exchange it for a long-term OWL_TOKEN first',
+          400,
+          'forbidden_owl_temp_code',
+        )
+      }
+    }
+
+    const sanitized = sanitizePersistedOwlConfig(input)
+    this.persistedConfig = sanitized
+    if (this.storePath) {
+      savePersistedOwlConfig(this.storePath, sanitized)
+    }
+
+    const credentials = getContextService<CredentialsRegistryLike>(this.ctx, 'credentials')
+    if (input.clearDirectToken === true) {
+      await credentials?.delete?.(OWL_CREDENTIAL_KEY).catch(() => undefined)
+    } else if (rawToken) {
+      if (!credentials || typeof credentials.saveToken !== 'function') {
+        throw new OwlVaultError(
+          'DSH credentials service is unavailable to save OWL_TOKEN securely',
+          503,
+          'credentials_unavailable',
+        )
+      }
+      await credentials.saveToken(OWL_CREDENTIAL_KEY, rawToken)
+    }
+
+    const connectors = getContextService<ConnectorsRegistryLike>(this.ctx, 'connectors')
+    if (connectors && typeof connectors.updateInstanceSettings === 'function') {
+      if (sanitized.owlEndpoint || rawToken || input.clearDirectToken) {
+        await connectors
+          .updateInstanceSettings(OWL_CONNECTOR_ID, {
+            ...(sanitized.owlEndpoint ? { baseUrl: sanitized.owlEndpoint } : {}),
+            ...(sanitized.owlWorkspace ? { namespace: sanitized.owlWorkspace } : {}),
+            ...(rawToken ? { enabled: true } : {}),
+          })
+          .catch(() => undefined)
+      }
+      if (sanitized.vaultBaseUrl) {
+        await connectors
+          .updateInstanceSettings(VAULT_CONNECTOR_ID, {
+            baseUrl: sanitized.vaultBaseUrl,
+            ...(sanitized.vaultNamespace ? { namespace: sanitized.vaultNamespace } : {}),
+            enabled: true,
+          })
+          .catch(() => undefined)
+      }
+    }
+
+    const [config, status] = await Promise.all([this.getConfig(), this.getStatus()])
+    return {
+      ok: true,
+      config,
+      status,
+    }
+  }
+
+  async getStatus(): Promise<OwlStatusResponse> {
+    const cfg = this.getEffectiveConfig()
+    const [cli, vaultConn, resolved] = await Promise.all([
+      this.detectCli(),
+      resolveVaultConnectorConfig(this.ctx, this.getVaultConfig()),
+      this.resolveOwlCredentials(),
+    ])
+
+    const endpointHost = resolved.credentials?.endpointHost ?? this.lastEndpointHost
+
+    return {
       owlCliDetected: cli.detected,
       owlVersion: cli.version,
+      owlBinary: cfg.owlBinary?.trim() || 'owl',
       vaultConfigured: vaultConn.configured,
       vaultPath: vaultConn.vaultPath,
+      vaultBaseUrl: vaultConn.baseUrl,
+      credentialsReady: Boolean(resolved.credentials),
+      credentialSource: resolved.source,
+      directTokenConfigured: resolved.directTokenConfigured,
+      credentialWarning: resolved.warning,
       endpointHost,
+      owlEndpoint: resolved.owlEndpoint,
+      reportsDir: cfg.reportsDir?.trim() || './owl-reports',
+      timeoutMs: cfg.timeoutMs ?? 30_000,
       cachedToolsCount: this.cachedTools.length,
       lastSyncedAt: this.lastSyncedAt,
     }
