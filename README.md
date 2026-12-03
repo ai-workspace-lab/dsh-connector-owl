@@ -7,6 +7,12 @@ Optional standalone **Guance Owl (观测云 Owl)** connector plugin for **DeepSe
 
 ![Guance Owl Connector status card in XWorkmate](assets/screenshot-1.jpg)
 
+## Quick Prompt（C+V 直接执行）
+
+```text
+用观测云 Owl 连接器查询最近 1 小时 APM 错误率最高与 P99 最慢的 5 个接口，结合对应错误日志输出根因排查摘要。
+```
+
 ## TL;DR 快速配置
 
 当 **Bot 团队** 卡片显示 `未检测到 owl CLI` 或 `Vault 未配置` 时，按下面 3 步完成配置：
